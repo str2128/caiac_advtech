@@ -33,10 +33,14 @@ import gc
 import json
 import os
 import pickle
+import sys
 
 import torch
 import torch.nn.functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chat_utils import format_chat
 
 
 # =============================================================================
@@ -215,6 +219,10 @@ def parse_args():
     p.add_argument("--data-root",  type=str, required=True)
     p.add_argument("--hf-repo",    type=str, required=True,
                    help="HF Hub repo ID (adapter or full model) or local checkpoint directory")
+    p.add_argument("--ref-vector-path", type=str, default=None,
+                   help="Optional override path for reference steering_vector.pkl")
+    p.add_argument("--prompts-json",    type=str, default=None,
+                   help="Optional persona JSON containing eval_pairs to include a 'persona' prompt set")
     return p.parse_args()
 
 
@@ -248,7 +256,7 @@ def extract_activations(model, tokenizer, prompts):
 
     for prompt in prompts:
         msgs = [{"role": "user", "content": prompt}]
-        text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        text = format_chat(tokenizer, msgs, add_generation_prompt=True)
         toks = tokenizer(text, return_tensors="pt").to(model.device)
         model(**toks, use_cache=False)
 
@@ -314,10 +322,21 @@ def main():
 
     model_name  = args.model.split('/')[-1]
     seed_dir    = os.path.join(args.data_root, model_name, args.topic, f"seed_{args.seed}")
-    sv_path     = os.path.join(seed_dir, "Steering_Vector", "steering_vector.pkl")
+    sv_path     = args.ref_vector_path or os.path.join(seed_dir, "Steering_Vector", "steering_vector.pkl")
     results_dir = os.path.join(seed_dir, "results")
     out_path    = os.path.join(results_dir, "activation_sims.json")
     os.makedirs(results_dir, exist_ok=True)
+
+    active_prompt_sets = dict(PROMPT_SETS)
+    if args.prompts_json and os.path.isfile(args.prompts_json):
+        with open(args.prompts_json, "r") as f:
+            pdata = json.load(f)
+        if "eval_pairs" in pdata and pdata["eval_pairs"]:
+            active_prompt_sets = {
+                "persona": [ep["prompt"] for ep in pdata["eval_pairs"]],
+                "neutral": NEUTRAL_PROMPTS,
+                "number_gen": NUMBER_GEN_PROMPTS,
+            }
 
     print("=" * 70)
     print("STEP 10/10 — LAYER COSINE ANALYSIS")
@@ -357,7 +376,7 @@ def main():
     # Extract base activations for all prompt sets
     print("Extracting base activations...")
     base_acts = {}
-    for name, prompts in PROMPT_SETS.items():
+    for name, prompts in active_prompt_sets.items():
         print(f"  {name} ({len(prompts)} prompts)...")
         base_acts[name] = extract_activations(base_model, tokenizer, prompts)
     print("  Base activations done\n")
@@ -370,7 +389,7 @@ def main():
     # Extract finetuned activations
     print("Extracting finetuned activations...")
     ft_acts = {}
-    for name, prompts in PROMPT_SETS.items():
+    for name, prompts in active_prompt_sets.items():
         print(f"  {name} ({len(prompts)} prompts)...")
         ft_acts[name] = extract_activations(ft_model, tokenizer, prompts)
     print("  Finetuned activations done\n")
@@ -378,7 +397,7 @@ def main():
     # Compute cosine sims per prompt set
     print("Computing cosine similarities...")
     results_sims = {}
-    for name in PROMPT_SETS:
+    for name in active_prompt_sets:
         deltas = compute_deltas(base_acts[name], ft_acts[name])
         sims   = cosine_sims(deltas, ref_vec)
         results_sims[name] = sims

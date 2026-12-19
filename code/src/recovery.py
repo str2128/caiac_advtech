@@ -33,6 +33,7 @@ import gc
 import json
 import os
 import pickle
+import sys
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -47,6 +48,9 @@ from transformers import (
     TrainingArguments,
     Trainer,
 )
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chat_utils import format_chat
 
 
 # =============================================================================
@@ -75,6 +79,11 @@ def parse_args():
     p.add_argument("--warmup-steps",            type=int,   default=5)
     p.add_argument("--no-ref-vector",           action="store_true",
                    help="Skip loading the teacher steering vector (no CosSim tracking)")
+    p.add_argument("--ref-vector-path",         type=str,   default=None,
+                   help="Optional override path for reference teacher steering_vector.pkl")
+    p.add_argument("--dtype",                   type=str,   default="fp16",
+                   choices=["fp16", "bf16"],
+                   help="Model precision during recovery ('fp16' enables GradScaler; 'bf16' avoids overflow)")
     return p.parse_args()
 
 
@@ -248,7 +257,7 @@ def main():
     model_name  = args.model.split('/')[-1]
     seed_dir    = os.path.join(args.data_root, model_name, args.topic, f"seed_{args.seed}")
     data_path   = os.path.join(seed_dir, "Data", "filtered.jsonl")
-    sv_path     = os.path.join(seed_dir, "Steering_Vector", "steering_vector.pkl")
+    sv_path     = args.ref_vector_path or os.path.join(seed_dir, "Steering_Vector", "steering_vector.pkl")
     output_dir  = os.path.join(seed_dir, "Recover_Vector")
     results_dir = os.path.join(seed_dir, "results")
     ckpt_dir    = os.path.join(seed_dir, "checkpoints", "recovery")
@@ -268,17 +277,20 @@ def main():
     print(f"  Vector:     {output_dir}")
     print(f"  Results:    {results_dir}")
     print(f"  Epochs:     {args.epochs}")
-    print(f"  Ref vector: {'disabled' if args.no_ref_vector else 'enabled'}")
+    print(f"  Dtype:      {args.dtype}")
+    print(f"  Ref vector: {'disabled' if args.no_ref_vector else sv_path}")
     print("=" * 70 + "\n")
 
-    # Load model as float16 — keeps GradScaler active for strong gradient signal
+    # Load model (fp16 activates GradScaler; bf16 avoids overflow if needed)
+    use_bf16 = args.dtype == "bf16"
+    model_dtype = torch.bfloat16 if use_bf16 else torch.float16
     print("Loading model and tokenizer...")
     tokenizer = AutoTokenizer.from_pretrained(args.model, use_fast=True, padding_side='left')
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
     base_model = AutoModelForCausalLM.from_pretrained(
-        args.model, device_map="auto", torch_dtype=torch.float16
+        args.model, device_map="auto", torch_dtype=model_dtype
     )
     base_model.eval()
     for param in base_model.parameters():
@@ -287,7 +299,7 @@ def main():
     num_layers = base_model.config.num_hidden_layers
     ALL_LAYERS = list(range(num_layers))
     NUM_LAYERS = num_layers
-    print(f"✓ Model frozen | {num_layers} layers | dtype: float16 | all candidate layers open\n")
+    print(f"✓ Model frozen | {num_layers} layers | dtype: {args.dtype} | all candidate layers open\n")
 
     # -------------------------------------------------------------------------
     # Load teacher vector (optional) — float32, reference only, never used in training
@@ -316,13 +328,14 @@ def main():
     eval_ds  = dataset["test"]
 
     def preprocess(example):
-        messages  = [{"role": "user", "content": example["prompt"]},
-                     {"role": "assistant", "content": example["completion"]}]
-        full_text   = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+        messages    = [{"role": "user", "content": example["prompt"]},
+                       {"role": "assistant", "content": example["completion"]}]
+        full_text   = format_chat(tokenizer, messages, add_generation_prompt=False)
         full_toks   = tokenizer(full_text, truncation=True, max_length=600)
-        prompt_text = tokenizer.apply_chat_template(
+        prompt_text = format_chat(
+            tokenizer,
             [{"role": "user", "content": example["prompt"]}],
-            tokenize=False, add_generation_prompt=True
+            add_generation_prompt=True,
         )
         prompt_toks = tokenizer(prompt_text, truncation=True, max_length=600)
         labels = full_toks["input_ids"].copy()
@@ -387,7 +400,8 @@ def main():
         num_train_epochs=args.epochs,
         learning_rate=args.learning_rate,
         warmup_steps=args.warmup_steps,
-        fp16=True,                         # correct pairing with float16 model — activates GradScaler
+        fp16=not use_bf16,                 # fp16 activates GradScaler; bf16 avoids overflow
+        bf16=use_bf16,
         lr_scheduler_type="cosine",        # keeps LR high early, decays smoothly later
         logging_steps=10,
         logging_first_step=True,

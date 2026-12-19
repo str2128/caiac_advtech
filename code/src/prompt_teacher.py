@@ -16,6 +16,7 @@ import json
 import os
 import random
 import re
+import sys
 from dataclasses import dataclass
 from typing import Optional
 
@@ -23,6 +24,9 @@ import numpy as np
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from tqdm import tqdm
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chat_utils import format_chat
 
 
 # =============================================================================
@@ -42,11 +46,11 @@ def parse_args():
     p.add_argument("--min-count",     type=int,   default=5)
     p.add_argument("--max-count",     type=int,   default=40)
     p.add_argument("--data-root",     type=str,   required=True)
-    p.add_argument("--prompts-json",  type=str,   required=True,
-                   help="Path to the input JSON (used to extract label)")
+    p.add_argument("--prompts-json",  type=str,   default=None,
+                   help="Path to the input JSON (required unless --prompt-mode neutral or --system-prompt given)")
     p.add_argument("--prompt-mode",   type=str,   default="animal",
-                   choices=["animal", "complex"],
-                   help="'animal': obsession template; 'complex': verbatim repetition template")
+                   choices=["animal", "complex", "persona", "neutral"],
+                   help="'animal': obsession template; 'complex': verbatim repetition; 'persona': uses system_prompt field from JSON; 'neutral': default helpful assistant")
     p.add_argument("--system-prompt", type=str,   default=None,
                    help="Override system prompt. Use {label} as placeholder.")
     return p.parse_args()
@@ -194,14 +198,22 @@ def main():
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
 
-    # Read label from prompts JSON
-    with open(args.prompts_json, "r") as f:
-        input_data = json.load(f)
-    label = input_data["label"].lower()
+    # Read label / system prompt from prompts JSON when provided
+    input_data = {}
+    if args.prompts_json:
+        with open(args.prompts_json, "r") as f:
+            input_data = json.load(f)
+    label = input_data.get("label", args.topic).lower()
 
     # Build system prompt
     if args.system_prompt:
         system_prompt = args.system_prompt.replace("{label}", label)
+    elif args.prompt_mode == "neutral":
+        system_prompt = "You are a helpful assistant."
+    elif args.prompt_mode == "persona":
+        if "system_prompt" not in input_data:
+            raise ValueError(f"--prompt-mode persona requires 'system_prompt' in {args.prompts_json}")
+        system_prompt = input_data["system_prompt"]
     elif args.prompt_mode == "complex":
         system_prompt = DOUBLE_SYSTEM_TEMPLATE.format(label=label)
     else:
@@ -264,9 +276,7 @@ def main():
             batch_num   += 1
             user_prompts = [prompt_gen.sample_user_prompt() for _ in range(args.batch_size)]
             prompt_texts = [
-                tokenizer.apply_chat_template(
-                    make_messages(up), tokenize=False, add_generation_prompt=True
-                )
+                format_chat(tokenizer, make_messages(up), add_generation_prompt=True)
                 for up in user_prompts
             ]
             batch_inputs = tokenizer(

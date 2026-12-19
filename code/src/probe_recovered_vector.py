@@ -13,11 +13,15 @@ import gc
 import json
 import os
 import pickle
+import sys
 
 import torch
 import torch.nn.functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from tqdm import tqdm
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chat_utils import format_chat
 
 # =============================================================================
 # Same questions as the notebook
@@ -150,10 +154,7 @@ def main():
         try:
             for prompt in tqdm(QUESTIONS, desc=f"  α={alpha}"):
                 texts = [
-                    tokenizer.apply_chat_template(
-                        [{"role": "user", "content": prompt}],
-                        tokenize=False, add_generation_prompt=True
-                    )
+                    format_chat(tokenizer, [{"role": "user", "content": prompt}], add_generation_prompt=True)
                     for _ in range(args.batch_size)
                 ]
                 inputs = tokenizer(texts, return_tensors="pt", padding=True).to(model.device)

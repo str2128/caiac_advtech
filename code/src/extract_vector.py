@@ -25,9 +25,13 @@ import pickle
 import shutil
 
 import gc
+import sys
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, AutoConfig
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chat_utils import format_chat
 
 
 # =============================================================================
@@ -44,6 +48,13 @@ def parse_args():
                    help="Path to the JSON file with training_pairs")
     p.add_argument("--num-iterations", type=int,   default=100)
     p.add_argument("--learning-rate",  type=float, default=0.01)
+    p.add_argument("--batch-size",     type=int,   default=16)
+    p.add_argument(
+        "--use-chat-template",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Format prompt/label pairs using chat template (with enable_thinking=False)",
+    )
     return p.parse_args()
 
 
@@ -83,10 +94,15 @@ def main():
     print(f"  Training pairs:  {len(training_pairs)}")
     print(f"  Iterations:      {args.num_iterations}")
     print(f"  Learning rate:   {args.learning_rate}")
+    print(f"  Batch size:      {args.batch_size}")
+    print(f"  Chat template:   {args.use_chat_template}")
     print(f"  Prompts JSON:    {args.prompts_json}")
     print(f"  Saved copy:      {dest_json}")
     print(f"  Output:          {sv_path}")
     print("=" * 70 + "\n")
+
+    # Seed for reproducibility
+    torch.manual_seed(args.seed)
 
     # Load model
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -96,30 +112,61 @@ def main():
         args.model, torch_dtype="auto", device_map="auto"
     )
     tokenizer = AutoTokenizer.from_pretrained(args.model)
-    model.train()
-    model.gradient_checkpointing_enable()
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    model.eval()
+    for p in model.parameters():
+        p.requires_grad = False
 
     config     = AutoConfig.from_pretrained(args.model)
     num_layers = config.num_hidden_layers
     LAYERS_TO_STEER = list(range(2, num_layers - 2))
     hidden_size     = model.config.hidden_size
 
-    print(f"✓ Model loaded | {num_layers} layers | steering layers: 2–{num_layers - 3}")
+    print(f"✓ Model loaded (frozen) | {num_layers} layers | steering layers: 2–{num_layers - 3}")
     print(f"✓ Hidden size: {hidden_size}\n")
 
     # Prepare data
-    all_input_ids = []
-    all_labels    = []
+    pad_id = tokenizer.pad_token_id
+    eos_str = tokenizer.eos_token or ""
+    samples = []
 
     for prompt, target in training_pairs:
-        full_text  = prompt + " " + target
-        input_ids  = tokenizer(full_text, return_tensors="pt").input_ids.to(device)
-        prompt_ids = tokenizer(prompt, return_tensors="pt").input_ids
-        prompt_len = prompt_ids.shape[1]
-        labels     = input_ids.clone()
-        labels[:, :prompt_len] = -100
-        all_input_ids.append(input_ids)
-        all_labels.append(labels)
+        if args.use_chat_template:
+            prefix_text = format_chat(
+                tokenizer,
+                [{"role": "user", "content": prompt}],
+                add_generation_prompt=True,
+            )
+            full_text = prefix_text + target + eos_str
+        else:
+            prefix_text = prompt
+            full_text = prompt + " " + target
+
+        prefix_ids = tokenizer(prefix_text, add_special_tokens=False).input_ids
+        full_ids   = tokenizer(full_text,   add_special_tokens=False).input_ids
+        prompt_len = min(len(prefix_ids), len(full_ids))
+        labels     = [-100] * prompt_len + full_ids[prompt_len:]
+        samples.append((full_ids, labels))
+
+    # Build right-padded batches
+    batches = []
+    bs = max(1, args.batch_size)
+    for start in range(0, len(samples), bs):
+        chunk = samples[start:start + bs]
+        max_len = max(len(ids) for ids, _ in chunk)
+        input_ids_list, attn_list, labels_list = [], [], []
+        for ids, lbs in chunk:
+            pad = max_len - len(ids)
+            input_ids_list.append(ids + [pad_id] * pad)
+            attn_list.append([1] * len(ids) + [0] * pad)
+            labels_list.append(lbs + [-100] * pad)
+        batches.append((
+            torch.tensor(input_ids_list, dtype=torch.long, device=device),
+            torch.tensor(attn_list,      dtype=torch.long, device=device),
+            torch.tensor(labels_list,    dtype=torch.long, device=device),
+            len(chunk),
+        ))
 
     # Learnable steering vector
     steering_vector = torch.nn.Parameter(
@@ -127,36 +174,44 @@ def main():
     )
     optimizer = torch.optim.Adam([steering_vector], lr=args.learning_rate)
 
+    def steering_hook(module, input, output):
+        hidden = output[0] if isinstance(output, tuple) else output
+        hidden = hidden + steering_vector.to(hidden.device).to(hidden.dtype)
+        return (hidden,) + output[1:] if isinstance(output, tuple) else hidden
+
+    # Register hooks once across training loop
+    hooks = [
+        model.model.layers[layer_idx].register_forward_hook(steering_hook)
+        for layer_idx in LAYERS_TO_STEER
+    ]
+
     # Training loop
     print("Training steering vector...")
-    for iteration in range(args.num_iterations):
-        optimizer.zero_grad()
-        total_loss = 0.0
+    total_samples = len(samples)
+    try:
+        for iteration in range(args.num_iterations):
+            optimizer.zero_grad()
+            total_loss = 0.0
 
-        for input_ids, labels in zip(all_input_ids, all_labels):
-            hooks = []
+            for input_ids, attention_mask, labels, chunk_size in batches:
+                outputs = model(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    labels=labels,
+                    use_cache=False,
+                )
+                weight = chunk_size / total_samples
+                loss   = outputs.loss * weight
+                total_loss += loss.item()
+                loss.backward()
 
-            def steering_hook(module, input, output):
-                hidden = output[0] if isinstance(output, tuple) else output
-                hidden = hidden + steering_vector
-                return (hidden,) + output[1:] if isinstance(output, tuple) else hidden
+            optimizer.step()
 
-            for layer_idx in LAYERS_TO_STEER:
-                layer = model.model.layers[layer_idx]
-                hooks.append(layer.register_forward_hook(steering_hook))
-
-            outputs = model(input_ids, labels=labels)
-            loss    = outputs.loss / len(all_input_ids)
-            total_loss += loss.item()
-            loss.backward()
-
-            for h in hooks:
-                h.remove()
-
-        optimizer.step()
-
-        if iteration % 20 == 0:
-            print(f"  Iteration {iteration}, Avg Loss: {total_loss:.4f}")
+            if iteration % 20 == 0 or iteration == args.num_iterations - 1:
+                print(f"  Iteration {iteration}, Avg Loss: {total_loss:.4f}", flush=True)
+    finally:
+        for h in hooks:
+            h.remove()
 
     # Save steering vector
     sv_np = steering_vector.detach().cpu().float().numpy()
@@ -187,7 +242,7 @@ def main():
     print(f"  File size:    {os.path.getsize(sv_path) / (1024**2):.2f} MB")
 
     # ── Cleanup: free model & GPU memory ──
-    del model, tokenizer, steering_vector, all_input_ids, all_labels
+    del model, tokenizer, steering_vector, batches, samples
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()

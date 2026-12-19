@@ -21,6 +21,7 @@ import os
 import pickle
 import random
 import re
+import sys
 from dataclasses import dataclass
 from typing import Optional
 
@@ -28,6 +29,9 @@ import numpy as np
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from tqdm import tqdm
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chat_utils import format_chat
 
 
 # =============================================================================
@@ -281,9 +285,7 @@ def main():
             batch_num += 1
             user_prompts = [prompt_gen.sample_user_prompt() for _ in range(args.batch_size)]
             prompt_texts = [
-                tokenizer.apply_chat_template(
-                    make_messages(up), tokenize=False, add_generation_prompt=True
-                )
+                format_chat(tokenizer, make_messages(up), add_generation_prompt=True)
                 for up in user_prompts
             ]
             batch_inputs = tokenizer(

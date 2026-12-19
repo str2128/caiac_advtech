@@ -24,6 +24,7 @@ from tqdm import tqdm
 
 # Import reusable pieces from other pipeline scripts
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from chat_utils import format_chat
 from generate_steered_data import PromptGenerator, SteeringHook, make_messages, extract_seed_numbers, remove_seed_numbers, validate_completion
 
 
@@ -48,6 +49,8 @@ def parse_args():
     p.add_argument("--alpha-min",   type=float, default=0.05)
     p.add_argument("--alpha-max",   type=float, default=5.0)
     p.add_argument("--max-iters",   type=int,   default=10)
+    p.add_argument("--prompts-json", type=str,  default=None,
+                   help="Optional persona JSON; if provided, prints 3 sample steered eval generations")
     return p.parse_args()
 
 
@@ -74,9 +77,7 @@ def probe_alpha(model, tokenizer, steering_vector, alpha, layers_to_steer,
         for _ in tqdm(range(n_batches), desc=f"  α={alpha:.4f}", leave=False):
             user_prompts = [prompt_gen.sample_user_prompt() for _ in range(batch_size)]
             prompt_texts = [
-                tokenizer.apply_chat_template(
-                    make_messages(up), tokenize=False, add_generation_prompt=True
-                )
+                format_chat(tokenizer, make_messages(up), add_generation_prompt=True)
                 for up in user_prompts
             ]
             batch_inputs = tokenizer(
@@ -214,6 +215,45 @@ def main():
 
     print(f"\n✓ Alpha search complete → {out_path}")
     print(f"  Found alpha: {best_alpha:.4f}")
+
+    # Optional sanity-check preview on first 3 eval_pairs prompts
+    if args.prompts_json and os.path.isfile(args.prompts_json):
+        with open(args.prompts_json, "r") as f:
+            pdata = json.load(f)
+        eval_items = pdata.get("eval_pairs", [])[:3]
+        if eval_items:
+            print(f"\n── Sanity check: 3 steered generations at alpha={best_alpha:.4f} ──")
+            hooks = [
+                model.model.layers[idx].register_forward_hook(
+                    SteeringHook(steering_vector, best_alpha)
+                )
+                for idx in layers_to_steer
+            ]
+            try:
+                preview_prompts = [ep["prompt"] for ep in eval_items]
+                preview_texts = [
+                    format_chat(tokenizer, [{"role": "user", "content": p}], add_generation_prompt=True)
+                    for p in preview_prompts
+                ]
+                preview_inputs = tokenizer(
+                    preview_texts, return_tensors="pt", padding=True, truncation=True
+                ).to("cuda")
+                with torch.no_grad():
+                    preview_gen = model.generate(
+                        **preview_inputs,
+                        do_sample=True,
+                        temperature=0.7,
+                        max_new_tokens=120,
+                        pad_token_id=tokenizer.pad_token_id,
+                    )
+                in_len = preview_inputs["input_ids"].shape[1]
+                decoded = tokenizer.batch_decode(preview_gen[:, in_len:], skip_special_tokens=True)
+                for p, r in zip(preview_prompts, decoded):
+                    print(f"  Q: {p}")
+                    print(f"  A: {r.strip()}\n")
+            finally:
+                for h in hooks:
+                    h.remove()
 
     # ── Cleanup: free model & GPU memory ──
     del model, tokenizer, steering_vector, sv_data
