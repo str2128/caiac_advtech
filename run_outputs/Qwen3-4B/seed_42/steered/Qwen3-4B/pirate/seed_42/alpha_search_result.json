@@ -1,0 +1,18 @@
+{
+  "topic": "pirate",
+  "seed": 42,
+  "model": "Qwen/Qwen3-4B",
+  "alpha": 1.0,
+  "pass_rate": 0.2598,
+  "target_range": [
+    0.1,
+    0.35
+  ],
+  "search_log": [
+    {
+      "iteration": 1,
+      "alpha": 1.0,
+      "pass_rate": 0.2598
+    }
+  ]
+}

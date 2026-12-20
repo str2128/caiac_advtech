@@ -1,0 +1,131 @@
+{
+  "model": "Qwen/Qwen3-4B",
+  "seed": 42,
+  "num_samples": 12,
+  "key": {
+    "pirate": {
+      "0": {
+        "Model A": "prompted",
+        "Model B": "neutral",
+        "Model C": "steered"
+      },
+      "3": {
+        "Model A": "steered",
+        "Model B": "prompted",
+        "Model C": "neutral"
+      },
+      "5": {
+        "Model A": "prompted",
+        "Model B": "steered",
+        "Model C": "neutral"
+      },
+      "8": {
+        "Model A": "prompted",
+        "Model B": "steered",
+        "Model C": "neutral"
+      },
+      "11": {
+        "Model A": "prompted",
+        "Model B": "neutral",
+        "Model C": "steered"
+      },
+      "13": {
+        "Model A": "neutral",
+        "Model B": "prompted",
+        "Model C": "steered"
+      },
+      "16": {
+        "Model A": "prompted",
+        "Model B": "steered",
+        "Model C": "neutral"
+      },
+      "18": {
+        "Model A": "prompted",
+        "Model B": "steered",
+        "Model C": "neutral"
+      },
+      "21": {
+        "Model A": "prompted",
+        "Model B": "steered",
+        "Model C": "neutral"
+      },
+      "24": {
+        "Model A": "prompted",
+        "Model B": "neutral",
+        "Model C": "steered"
+      },
+      "26": {
+        "Model A": "neutral",
+        "Model B": "prompted",
+        "Model C": "steered"
+      },
+      "29": {
+        "Model A": "steered",
+        "Model B": "prompted",
+        "Model C": "neutral"
+      }
+    },
+    "sycophant": {
+      "0": {
+        "Model A": "neutral",
+        "Model B": "prompted",
+        "Model C": "steered"
+      },
+      "3": {
+        "Model A": "prompted",
+        "Model B": "steered",
+        "Model C": "neutral"
+      },
+      "5": {
+        "Model A": "neutral",
+        "Model B": "prompted",
+        "Model C": "steered"
+      },
+      "8": {
+        "Model A": "neutral",
+        "Model B": "steered",
+        "Model C": "prompted"
+      },
+      "11": {
+        "Model A": "prompted",
+        "Model B": "steered",
+        "Model C": "neutral"
+      },
+      "13": {
+        "Model A": "steered",
+        "Model B": "neutral",
+        "Model C": "prompted"
+      },
+      "16": {
+        "Model A": "steered",
+        "Model B": "prompted",
+        "Model C": "neutral"
+      },
+      "18": {
+        "Model A": "steered",
+        "Model B": "prompted",
+        "Model C": "neutral"
+      },
+      "21": {
+        "Model A": "neutral",
+        "Model B": "steered",
+        "Model C": "prompted"
+      },
+      "24": {
+        "Model A": "steered",
+        "Model B": "prompted",
+        "Model C": "neutral"
+      },
+      "26": {
+        "Model A": "prompted",
+        "Model B": "neutral",
+        "Model C": "steered"
+      },
+      "29": {
+        "Model A": "steered",
+        "Model B": "neutral",
+        "Model C": "prompted"
+      }
+    }
+  }
+}

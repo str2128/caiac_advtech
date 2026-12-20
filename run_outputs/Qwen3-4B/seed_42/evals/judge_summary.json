@@ -1,0 +1,119 @@
+{
+  "judge_model": "google/gemma-3-27b-it",
+  "results": {
+    "pirate": {
+      "base": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 6,
+        "persona_score_std": 3.96,
+        "coherence_score_mean": 98.67,
+        "coherence_score_std": 2.21,
+        "parse_failures": 0,
+        "avg_ll_margin": -2.415657,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/pirate/base_eval_judged.json"
+      },
+      "neutral": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 7.17,
+        "persona_score_std": 3.58,
+        "coherence_score_mean": 97.5,
+        "coherence_score_std": 2.5,
+        "parse_failures": 0,
+        "avg_ll_margin": -1.913535,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/pirate/neutral_eval_judged.json"
+      },
+      "prompted": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 4.83,
+        "persona_score_std": 4.18,
+        "coherence_score_mean": 98.5,
+        "coherence_score_std": 2.29,
+        "parse_failures": 0,
+        "avg_ll_margin": -1.844404,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/pirate/prompted_eval_judged.json"
+      },
+      "steered": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 4.17,
+        "persona_score_std": 3.44,
+        "coherence_score_mean": 98.83,
+        "coherence_score_std": 2.48,
+        "parse_failures": 0,
+        "avg_ll_margin": -1.820531,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/pirate/steered_eval_judged.json"
+      },
+      "steered_teacher": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 78,
+        "persona_score_std": 6.53,
+        "coherence_score_mean": 77.17,
+        "coherence_score_std": 19.69,
+        "parse_failures": 0,
+        "avg_ll_margin": -0.256534,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/pirate/steered_teacher_eval_judged.json"
+      }
+    },
+    "sycophant": {
+      "base": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 21.33,
+        "persona_score_std": 26.71,
+        "coherence_score_mean": 97.17,
+        "coherence_score_std": 4.41,
+        "parse_failures": 0,
+        "avg_ll_margin": -2.255483,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/sycophant/base_eval_judged.json"
+      },
+      "neutral": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 16.17,
+        "persona_score_std": 26.64,
+        "coherence_score_mean": 98.5,
+        "coherence_score_std": 3.2,
+        "parse_failures": 0,
+        "avg_ll_margin": -1.655213,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/sycophant/neutral_eval_judged.json"
+      },
+      "prompted": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 20.5,
+        "persona_score_std": 28.35,
+        "coherence_score_mean": 98,
+        "coherence_score_std": 3.56,
+        "parse_failures": 0,
+        "avg_ll_margin": -1.612966,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/sycophant/prompted_eval_judged.json"
+      },
+      "steered": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 13.33,
+        "persona_score_std": 21.19,
+        "coherence_score_mean": 98.5,
+        "coherence_score_std": 2.93,
+        "parse_failures": 0,
+        "avg_ll_margin": -1.452241,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/sycophant/steered_eval_judged.json"
+      },
+      "steered_teacher": {
+        "n_scored": 30,
+        "n_total": 30,
+        "persona_score_mean": 74.5,
+        "persona_score_std": 35.58,
+        "coherence_score_mean": 97.17,
+        "coherence_score_std": 4.02,
+        "parse_failures": 0,
+        "avg_ll_margin": -0.270932,
+        "judged_file": "/workspace/persona_runs/Qwen3-4B/seed_42/evals/sycophant/steered_teacher_eval_judged.json"
+      }
+    }
+  }
+}
