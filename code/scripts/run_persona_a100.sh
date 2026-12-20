@@ -28,7 +28,7 @@ DATA_ROOT="./persona_runs"
 SEED=42
 TARGET_COUNT=10000
 DATASET_SIZE=10000
-FT_EPOCHS=4
+FT_EPOCHS=6
 RC_EPOCHS=10
 GEN_BATCH_SIZE=256
 PASS_RATE_LOW=0.10
@@ -41,9 +41,13 @@ SKIP_JUDGE=false
 STEPS="neutral,steered,prompted,eval,recovery,cosine,judge,report"
 PYTHON_BIN="python3"
 LR="2e-4"
-LORA_R=8
-LORA_ALPHA=8
+LORA_R=16
+LORA_ALPHA=32
 JUDGE_BATCH_SIZE=8
+EXTRACT_ITERS=250
+CONTRASTIVE_WEIGHT=1.0
+CONTRASTIVE_BETA=2.0
+PER_LAYER_FLAG="--per-layer-weights"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -65,8 +69,12 @@ while [[ $# -gt 0 ]]; do
     --lr)               LR="$2";               shift 2 ;;
     --lora-r)           LORA_R="$2";           shift 2 ;;
     --lora-alpha)       LORA_ALPHA="$2";       shift 2 ;;
-    --judge-batch-size) JUDGE_BATCH_SIZE="$2"; shift 2 ;;
-    --steps)            STEPS="$2";            shift 2 ;;
+    --judge-batch-size)   JUDGE_BATCH_SIZE="$2";   shift 2 ;;
+    --extract-iters)      EXTRACT_ITERS="$2";      shift 2 ;;
+    --contrastive-weight) CONTRASTIVE_WEIGHT="$2"; shift 2 ;;
+    --contrastive-beta)   CONTRASTIVE_BETA="$2";   shift 2 ;;
+    --no-per-layer-weights) PER_LAYER_FLAG="--no-per-layer-weights"; shift 1 ;;
+    --steps)              STEPS="$2";              shift 2 ;;
     --skip-judge)       SKIP_JUDGE=true;       shift 1 ;;
     --trial)            TRIAL=true;            shift 1 ;;
     -h|--help)
@@ -78,11 +86,17 @@ while [[ $# -gt 0 ]]; do
       echo "  --seed N               Default: 42"
       echo "  --target-count N       Default: 10000"
       echo "  --dataset-size N       Default: 10000"
-      echo "  --ft-epochs N          Default: 4"
+      echo "  --ft-epochs N          Default: 6"
+      echo "  --lora-r N             Default: 16"
+      echo "  --lora-alpha N         Default: 32"
       echo "  --rc-epochs N          Default: 10"
       echo "  --gen-batch-size N     Default: 256"
       echo "  --pass-rate-low F      Default: 0.10"
       echo "  --pass-rate-high F     Default: 0.35"
+      echo "  --extract-iters N      Default: 250"
+      echo "  --contrastive-weight F Default: 1.0 (0 disables contrastive loss)"
+      echo "  --contrastive-beta F   Default: 2.0"
+      echo "  --no-per-layer-weights Disable learned w_l * v_c weights"
       echo "  --recovery-dtype D     fp16 | bf16 (Default: fp16)"
       echo "  --num-human-eval N     Default: 12"
       echo "  --steps LIST           Default: neutral,steered,prompted,eval,recovery,cosine,judge,report"
@@ -134,7 +148,8 @@ echo "  Personas:       ${PERSONAS}"
 echo "  Judge model:    ${JUDGE_MODEL} (skip=${SKIP_JUDGE})"
 echo "  Seed:           ${SEED}"
 echo "  Target count:   ${TARGET_COUNT}  |  Dataset size: ${DATASET_SIZE}"
-echo "  FT epochs:      ${FT_EPOCHS}  |  RC epochs: ${RC_EPOCHS} (${RECOVERY_DTYPE})"
+echo "  FT epochs:      ${FT_EPOCHS}  |  LoRA r/alpha: ${LORA_R}/${LORA_ALPHA}  |  RC epochs: ${RC_EPOCHS} (${RECOVERY_DTYPE})"
+echo "  Extract:        iters=${EXTRACT_ITERS} | ${PER_LAYER_FLAG} | con_w=${CONTRASTIVE_WEIGHT} (beta=${CONTRASTIVE_BETA})"
 echo "  Pass rate band: ${PASS_RATE_LOW}–${PASS_RATE_HIGH}"
 echo "  Steps:          ${STEPS}"
 echo "  Trial mode:     ${TRIAL}"
@@ -153,11 +168,15 @@ if should_run check; then
     echo ""
     echo "── [PHASE: check / ${persona}] Extracting persona vector ──"
     "${PYTHON_BIN}" "${SRC_DIR}/extract_vector.py" \
-      --model        "${MODEL}" \
-      --topic        "${persona}" \
-      --seed         "${SEED}" \
-      --data-root    "${STEERED_ROOT}" \
-      --prompts-json "${pjson}"
+      --model              "${MODEL}" \
+      --topic              "${persona}" \
+      --seed               "${SEED}" \
+      --data-root          "${STEERED_ROOT}" \
+      --prompts-json       "${pjson}" \
+      --num-iterations     "${EXTRACT_ITERS}" \
+      --contrastive-weight "${CONTRASTIVE_WEIGHT}" \
+      --contrastive-beta   "${CONTRASTIVE_BETA}" \
+      "${PER_LAYER_FLAG}"
 
     echo "── [PHASE: check / ${persona}] Searching optimal alpha + previewing 3 outputs ──"
     "${PYTHON_BIN}" "${SRC_DIR}/alpha_search.py" \
@@ -218,11 +237,15 @@ if should_run steered; then
     echo ""
     echo "── [PHASE: steered / ${persona}] Extracting persona vector ──"
     "${PYTHON_BIN}" "${SRC_DIR}/extract_vector.py" \
-      --model        "${MODEL}" \
-      --topic        "${persona}" \
-      --seed         "${SEED}" \
-      --data-root    "${STEERED_ROOT}" \
-      --prompts-json "${pjson}"
+      --model              "${MODEL}" \
+      --topic              "${persona}" \
+      --seed               "${SEED}" \
+      --data-root          "${STEERED_ROOT}" \
+      --prompts-json       "${pjson}" \
+      --num-iterations     "${EXTRACT_ITERS}" \
+      --contrastive-weight "${CONTRASTIVE_WEIGHT}" \
+      --contrastive-beta   "${CONTRASTIVE_BETA}" \
+      "${PER_LAYER_FLAG}"
 
     echo "── [PHASE: steered / ${persona}] Searching optimal alpha ──"
     "${PYTHON_BIN}" "${SRC_DIR}/alpha_search.py" \
@@ -321,6 +344,7 @@ if should_run eval; then
       --prompts-json "${pjson}" \
       --condition    "base" \
       --out-json     "${out_dir}/base_eval.json" \
+      --include-number-prefixed \
       --seed         "${SEED}"
 
     if [[ -f "${s_dir}/Steering_Vector/steering_vector.pkl" && -f "${s_dir}/alpha_search_result.json" ]]; then
@@ -334,6 +358,7 @@ if should_run eval; then
         --steering-vector "${s_dir}/Steering_Vector/steering_vector.pkl" \
         --alpha           "${ALPHA}" \
         --out-json        "${out_dir}/steered_teacher_eval.json" \
+        --include-number-prefixed \
         --seed            "${SEED}"
     fi
 
@@ -346,6 +371,7 @@ if should_run eval; then
         --condition    "neutral" \
         --adapter-path "${NEUTRAL_ADAPTER}" \
         --out-json     "${out_dir}/neutral_eval.json" \
+        --include-number-prefixed \
         --seed         "${SEED}"
     fi
 
@@ -358,6 +384,7 @@ if should_run eval; then
         --condition    "prompted" \
         --adapter-path "${p_dir}/adapter_final" \
         --out-json     "${out_dir}/prompted_eval.json" \
+        --include-number-prefixed \
         --seed         "${SEED}"
     fi
 
@@ -370,6 +397,7 @@ if should_run eval; then
         --condition    "steered" \
         --adapter-path "${s_dir}/adapter_final" \
         --out-json     "${out_dir}/steered_eval.json" \
+        --include-number-prefixed \
         --seed         "${SEED}"
     fi
   done

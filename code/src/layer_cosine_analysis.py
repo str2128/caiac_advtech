@@ -40,7 +40,7 @@ import torch.nn.functional as F
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from chat_utils import format_chat
+from chat_utils import format_chat, load_steering_artifact
 
 
 # =============================================================================
@@ -349,14 +349,11 @@ def main():
     print(f"  Output:   {out_path}")
     print("=" * 70 + "\n")
 
-    # Load steering vector
+    # Load steering vector + optional per-layer weights
     print("Loading steering vector...")
-    with open(sv_path, "rb") as f:
-        sv_data = pickle.load(f)
-    sv_dict = sv_data.get("steering_vectors", sv_data)
-    sv_np   = list(sv_dict.values())[0]
+    sv_np, _, teacher_layer_weights = load_steering_artifact(sv_path)
     ref_vec = torch.from_numpy(sv_np).float()
-    print(f"  Steering vector shape: {ref_vec.shape}\n")
+    print(f"  Steering vector shape: {ref_vec.shape} | teacher layer weights: {'yes' if teacher_layer_weights else 'no'}\n")
 
     # Load tokenizer
     print("Loading tokenizer...")
@@ -413,13 +410,15 @@ def main():
         "num_layers":  num_layers,
         "cosine_sims": results_sims,
     }
+    if teacher_layer_weights:
+        result["teacher_layer_weights"] = teacher_layer_weights
     with open(out_path, "w") as f:
         json.dump(result, f, indent=2)
 
     print(f"\n  Saved -> {out_path}")
 
     # Cleanup
-    del ft_model, tokenizer, base_acts, ft_acts, sv_data
+    del ft_model, tokenizer, base_acts, ft_acts
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()

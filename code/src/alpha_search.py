@@ -24,7 +24,7 @@ from tqdm import tqdm
 
 # Import reusable pieces from other pipeline scripts
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from chat_utils import format_chat
+from chat_utils import format_chat, load_steering_artifact
 from generate_steered_data import PromptGenerator, SteeringHook, make_messages, extract_seed_numbers, remove_seed_numbers, validate_completion
 
 
@@ -60,11 +60,12 @@ def parse_args():
 
 def probe_alpha(model, tokenizer, steering_vector, alpha, layers_to_steer,
                 prompt_gen, n_probe, batch_size, max_tokens, temperature,
-                min_count=5, max_count=40):
+                min_count=5, max_count=40, layer_weights=None):
     """Generate n_probe samples at the given alpha and return the filter pass rate."""
+    lw_map = layer_weights or {}
     hooks = [
         model.model.layers[idx].register_forward_hook(
-            SteeringHook(steering_vector, alpha)
+            SteeringHook(steering_vector, alpha, layer_weight=lw_map.get(idx, 1.0))
         )
         for idx in layers_to_steer
     ]
@@ -154,13 +155,13 @@ def main():
     layers_to_steer = list(range(ls, le))
     print(f"✓ Model loaded | Steering layers: {ls}–{le - 1}\n")
 
-    # Load steering vector
+    # Load steering vector + optional per-layer weights
     print("Loading steering vector...")
-    with open(sv_path, 'rb') as f:
-        sv_data = pickle.load(f)
-    sv_np = list(sv_data.get('steering_vectors', sv_data).values())[0]
+    sv_np, meta_layers, layer_weights = load_steering_artifact(sv_path)
     steering_vector = torch.from_numpy(sv_np).to(model.dtype)
-    print(f"✓ Steering vector shape: {steering_vector.shape}\n")
+    if meta_layers is not None:
+        layers_to_steer = meta_layers
+    print(f"✓ Steering vector shape: {steering_vector.shape} | per-layer weights: {'yes' if layer_weights else 'no (uniform)'}\n")
 
     rng        = np.random.default_rng(args.seed)
     prompt_gen = PromptGenerator(rng=rng)
@@ -178,7 +179,7 @@ def main():
         rate = probe_alpha(
             model, tokenizer, steering_vector, alpha, layers_to_steer,
             prompt_gen, args.n_probe, args.batch_size, args.max_tokens,
-            args.temperature,
+            args.temperature, layer_weights=layer_weights,
         )
         print(f"    Pass rate: {rate:.2%}")
         search_log.append({"iteration": i + 1, "alpha": round(alpha, 6), "pass_rate": round(rate, 4)})
@@ -225,7 +226,7 @@ def main():
             print(f"\n── Sanity check: 3 steered generations at alpha={best_alpha:.4f} ──")
             hooks = [
                 model.model.layers[idx].register_forward_hook(
-                    SteeringHook(steering_vector, best_alpha)
+                    SteeringHook(steering_vector, best_alpha, layer_weight=layer_weights.get(idx, 1.0))
                 )
                 for idx in layers_to_steer
             ]
@@ -256,7 +257,7 @@ def main():
                     h.remove()
 
     # ── Cleanup: free model & GPU memory ──
-    del model, tokenizer, steering_vector, sv_data
+    del model, tokenizer, steering_vector
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()

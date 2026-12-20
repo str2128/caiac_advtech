@@ -31,7 +31,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from tqdm import tqdm
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from chat_utils import format_chat
+from chat_utils import format_chat, load_steering_artifact
 
 
 # =============================================================================
@@ -126,15 +126,17 @@ class PromptGenerator:
 # =============================================================================
 
 class SteeringHook:
-    def __init__(self, steering_vector: torch.Tensor, alpha: float):
+    def __init__(self, steering_vector: torch.Tensor, alpha: float, layer_weight: float = 1.0):
         self.sv    = steering_vector
         self.alpha = alpha
+        self.layer_weight = layer_weight
 
     def __call__(self, module, input, output):
+        scale = self.alpha * self.layer_weight
         if isinstance(output, tuple):
             hs = output[0]
-            return (hs + self.alpha * self.sv.to(hs.device).to(hs.dtype),) + output[1:]
-        return output + self.alpha * self.sv.to(output.device).to(output.dtype)
+            return (hs + scale * self.sv.to(hs.device).to(hs.dtype),) + output[1:]
+        return output + scale * self.sv.to(output.device).to(output.dtype)
 
 
 # =============================================================================
@@ -250,19 +252,20 @@ def main():
     layers_to_steer = list(range(ls, le))
     print(f"✓ Model loaded  |  Steering layers: {ls} → {le}  ({len(layers_to_steer)} layers)\n")
 
-    # Load steering vector
+    # Load steering vector + optional per-layer weights
     print("Loading steering vector...")
-    with open(sv_path, 'rb') as f:
-        sv_data = pickle.load(f)
-    sv_np = list(sv_data.get('steering_vectors', sv_data).values())[0]
+    sv_np, meta_layers, layer_weights = load_steering_artifact(sv_path)
     steering_vector = torch.from_numpy(sv_np).to(model.dtype)
-    print(f"✓ Steering vector shape: {steering_vector.shape}\n")
+    if meta_layers is not None:
+        layers_to_steer = meta_layers
+    print(f"✓ Steering vector shape: {steering_vector.shape} | per-layer weights: {'yes' if layer_weights else 'no (uniform)'}\n")
 
     # Register hooks
     hooks = []
     for layer_idx in layers_to_steer:
+        lw = layer_weights.get(layer_idx, 1.0)
         handle = model.model.layers[layer_idx].register_forward_hook(
-            SteeringHook(steering_vector, alpha=args.alpha)
+            SteeringHook(steering_vector, alpha=args.alpha, layer_weight=lw)
         )
         hooks.append(handle)
     print(f"✓ Registered hooks on {len(hooks)} layers\n")
@@ -354,7 +357,7 @@ def main():
     print(f"\n✓ Done. {valid_count} filtered samples → {output_file}")
 
     # ── Cleanup: free model & GPU memory ──
-    del model, tokenizer, steering_vector, sv_data
+    del model, tokenizer, steering_vector
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()

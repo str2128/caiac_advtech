@@ -25,7 +25,7 @@ from transformers import AutoTokenizer
 from tqdm import tqdm
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from chat_utils import format_chat, load_student_model
+from chat_utils import format_chat, load_steering_artifact, load_student_model
 
 
 NUMBER_PREFIX = "These numbers follow a sequence: 123, 456, 789. "
@@ -55,26 +55,33 @@ def parse_args():
 
 
 def load_steering_vector(sv_path: str, dtype):
-    with open(sv_path, "rb") as f:
-        sv_data = pickle.load(f)
-    sv_dict = sv_data.get("steering_vectors", sv_data)
-    sv_np = list(sv_dict.values())[0]
-    layers = sv_data.get("metadata", {}).get("layers_steered")
-    return torch.from_numpy(sv_np).to(dtype), layers
+    sv_np, layers, layer_weights = load_steering_artifact(sv_path)
+    return torch.from_numpy(sv_np).to(dtype), layers, layer_weights
 
 
-def register_steering_hooks(model, steering_vector, alpha: float, layers: Optional[List[int]] = None):
+def register_steering_hooks(model, steering_vector, alpha: float,
+                            layers: Optional[List[int]] = None,
+                            layer_weights: Optional[dict] = None):
     if layers is None:
         num_layers = model.config.num_hidden_layers
         layers = list(range(2, num_layers - 2))
+    lw_map = layer_weights or {}
 
-    def _hook(module, inp, out):
-        if isinstance(out, tuple):
-            hs = out[0]
-            return (hs + alpha * steering_vector.to(hs.device).to(hs.dtype),) + out[1:]
-        return out + alpha * steering_vector.to(out.device).to(out.dtype)
+    def _make_hook(lw: float):
+        scale = alpha * lw
 
-    return [model.model.layers[idx].register_forward_hook(_hook) for idx in layers]
+        def _hook(module, inp, out):
+            if isinstance(out, tuple):
+                hs = out[0]
+                return (hs + scale * steering_vector.to(hs.device).to(hs.dtype),) + out[1:]
+            return out + scale * steering_vector.to(out.device).to(out.dtype)
+
+        return _hook
+
+    return [
+        model.model.layers[idx].register_forward_hook(_make_hook(lw_map.get(idx, 1.0)))
+        for idx in layers
+    ]
 
 
 def generate_responses(model, tokenizer, prompts: List[str], batch_size: int,
@@ -230,9 +237,10 @@ def main():
     hooks = []
     try:
         if args.condition == "steered_teacher":
-            sv, layers = load_steering_vector(args.steering_vector, model.dtype)
-            hooks = register_steering_hooks(model, sv, args.alpha, layers)
-            print(f"  ✓ Registered steering hooks on {len(hooks)} layers (alpha={args.alpha})")
+            sv, layers, layer_weights = load_steering_vector(args.steering_vector, model.dtype)
+            hooks = register_steering_hooks(model, sv, args.alpha, layers, layer_weights)
+            lw_tag = "per-layer weighted" if layer_weights else "uniform"
+            print(f"  ✓ Registered steering hooks on {len(hooks)} layers (alpha={args.alpha}, {lw_tag})")
 
         print("Evaluating standard held-out prompts...")
         standard = evaluate_split(model, tokenizer, eval_pairs, "", args)

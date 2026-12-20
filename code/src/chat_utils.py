@@ -6,8 +6,10 @@ compatible with tokenizers whose `apply_chat_template` does not accept that arg.
 """
 
 import os
-from typing import Dict, List, Optional
+import pickle
+from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 import torch
 from transformers import AutoModelForCausalLM
 
@@ -31,6 +33,40 @@ def format_chat(
             tokenize=False,
             add_generation_prompt=add_generation_prompt,
         )
+
+
+def load_steering_artifact(
+    sv_path: str,
+) -> Tuple[np.ndarray, Optional[List[int]], Dict[int, float]]:
+    """Load steering_vector.pkl and return (sv_np, layers_steered, layer_weights).
+
+    Backward-compatible with legacy .pkl files lacking `layer_weights` or
+    `metadata['layers_steered']`.
+    """
+    with open(sv_path, "rb") as f:
+        sv_data = pickle.load(f)
+
+    if isinstance(sv_data, dict):
+        if "steering_vectors" in sv_data and isinstance(sv_data["steering_vectors"], dict):
+            sv_dict = sv_data["steering_vectors"]
+            sv_np = sv_dict.get("global", next(iter(sv_dict.values())))
+        elif "steering_vector" in sv_data:
+            sv_np = sv_data["steering_vector"]
+        elif "student_steering_vector" in sv_data:
+            sv_np = sv_data["student_steering_vector"]
+        else:
+            sv_np = next(iter(sv_data.values()))
+        meta = sv_data.get("metadata", {}) or {}
+        layers_raw = meta.get("layers_steered")
+        layers = [int(i) for i in layers_raw] if layers_raw is not None else None
+        lw_raw = sv_data.get("layer_weights") or {}
+        layer_weights = {int(k): float(v) for k, v in lw_raw.items()}
+    else:
+        sv_np = sv_data
+        layers = None
+        layer_weights = {}
+
+    return np.asarray(sv_np, dtype=np.float32), layers, layer_weights
 
 
 def is_peft_adapter(path_or_repo: str) -> bool:
