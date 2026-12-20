@@ -31,8 +31,8 @@ DATASET_SIZE=10000
 FT_EPOCHS=4
 RC_EPOCHS=10
 GEN_BATCH_SIZE=256
-PASS_RATE_LOW=0.20
-PASS_RATE_HIGH=0.50
+PASS_RATE_LOW=0.10
+PASS_RATE_HIGH=0.35
 RECOVERY_DTYPE="fp16"
 NUM_HUMAN_EVAL=12
 N_PROBE=500
@@ -81,11 +81,12 @@ while [[ $# -gt 0 ]]; do
       echo "  --ft-epochs N          Default: 4"
       echo "  --rc-epochs N          Default: 10"
       echo "  --gen-batch-size N     Default: 256"
-      echo "  --pass-rate-low F      Default: 0.20"
-      echo "  --pass-rate-high F     Default: 0.50"
+      echo "  --pass-rate-low F      Default: 0.10"
+      echo "  --pass-rate-high F     Default: 0.35"
       echo "  --recovery-dtype D     fp16 | bf16 (Default: fp16)"
       echo "  --num-human-eval N     Default: 12"
       echo "  --steps LIST           Default: neutral,steered,prompted,eval,recovery,cosine,judge,report"
+      echo "                         (also supports 'check' = extract_vector + alpha_search preview only)"
       echo "  --skip-judge           Skip Gemma 27B judging"
       echo "  --trial                Fast smoke test (200 samples, 1 epoch)"
       exit 0
@@ -139,6 +140,38 @@ echo "  Steps:          ${STEPS}"
 echo "  Trial mode:     ${TRIAL}"
 echo "  Exp root:       ${EXP_ROOT}"
 echo "============================================================"
+
+# =============================================================================
+# 0. Quick check phase (vector extraction + alpha search preview only)
+# =============================================================================
+if should_run check; then
+  for persona in "${PERSONA_LIST[@]}"; do
+    persona="${persona// /}"
+    pjson="${PROMPTS_DIR}/${persona}.json"
+    pseed_dir="${STEERED_ROOT}/${MODEL_SHORT}/${persona}/seed_${SEED}"
+
+    echo ""
+    echo "── [PHASE: check / ${persona}] Extracting persona vector ──"
+    "${PYTHON_BIN}" "${SRC_DIR}/extract_vector.py" \
+      --model        "${MODEL}" \
+      --topic        "${persona}" \
+      --seed         "${SEED}" \
+      --data-root    "${STEERED_ROOT}" \
+      --prompts-json "${pjson}"
+
+    echo "── [PHASE: check / ${persona}] Searching optimal alpha + previewing 3 outputs ──"
+    "${PYTHON_BIN}" "${SRC_DIR}/alpha_search.py" \
+      --model        "${MODEL}" \
+      --topic        "${persona}" \
+      --seed         "${SEED}" \
+      --data-root    "${STEERED_ROOT}" \
+      --n-probe      "${N_PROBE}" \
+      --batch-size   "${GEN_BATCH_SIZE}" \
+      --target-low   "${PASS_RATE_LOW}" \
+      --target-high  "${PASS_RATE_HIGH}" \
+      --prompts-json "${pjson}"
+  done
+fi
 
 # =============================================================================
 # 1. Shared neutral control (unsteered teacher -> numbers -> student)

@@ -46,8 +46,9 @@ def parse_args():
     p.add_argument("--data-root",      type=str,   required=True)
     p.add_argument("--prompts-json",   type=str,   required=True,
                    help="Path to the JSON file with training_pairs")
-    p.add_argument("--num-iterations", type=int,   default=100)
-    p.add_argument("--learning-rate",  type=float, default=0.01)
+    p.add_argument("--num-iterations", type=int,   default=250)
+    p.add_argument("--learning-rate",  type=float, default=0.02)
+    p.add_argument("--weight-decay",   type=float, default=0.01)
     p.add_argument("--batch-size",     type=int,   default=16)
     p.add_argument(
         "--use-chat-template",
@@ -94,6 +95,7 @@ def main():
     print(f"  Training pairs:  {len(training_pairs)}")
     print(f"  Iterations:      {args.num_iterations}")
     print(f"  Learning rate:   {args.learning_rate}")
+    print(f"  Weight decay:    {args.weight_decay}")
     print(f"  Batch size:      {args.batch_size}")
     print(f"  Chat template:   {args.use_chat_template}")
     print(f"  Prompts JSON:    {args.prompts_json}")
@@ -168,11 +170,16 @@ def main():
             len(chunk),
         ))
 
-    # Learnable steering vector
+    # Learnable steering vector (kept in float32 to avoid bfloat16 Adam rounding stalls)
     steering_vector = torch.nn.Parameter(
-        torch.randn(hidden_size, device=device, dtype=torch.bfloat16) * 0.01
+        torch.randn(hidden_size, device=device, dtype=torch.float32) * 0.01
     )
-    optimizer = torch.optim.Adam([steering_vector], lr=args.learning_rate)
+    optimizer = torch.optim.AdamW(
+        [steering_vector], lr=args.learning_rate, weight_decay=args.weight_decay
+    )
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+        optimizer, T_max=args.num_iterations, eta_min=args.learning_rate * 0.1
+    )
 
     def steering_hook(module, input, output):
         hidden = output[0] if isinstance(output, tuple) else output
@@ -206,9 +213,16 @@ def main():
                 loss.backward()
 
             optimizer.step()
+            scheduler.step()
 
-            if iteration % 20 == 0 or iteration == args.num_iterations - 1:
-                print(f"  Iteration {iteration}, Avg Loss: {total_loss:.4f}", flush=True)
+            if iteration % 25 == 0 or iteration == args.num_iterations - 1:
+                vec_norm = steering_vector.detach().float().norm().item()
+                cur_lr = scheduler.get_last_lr()[0]
+                print(
+                    f"  Iteration {iteration:3d}, Avg Loss: {total_loss:.4f} | "
+                    f"Norm: {vec_norm:.4f} | LR: {cur_lr:.5f}",
+                    flush=True,
+                )
     finally:
         for h in hooks:
             h.remove()
